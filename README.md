@@ -2,14 +2,30 @@
 
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
 ![C++](https://img.shields.io/badge/C%2B%2B-17-green.svg)
+![Python](https://img.shields.io/badge/Python-3.12-blue.svg)
+![Vue](https://img.shields.io/badge/Vue-3.5-42b883.svg)
 ![Build](https://img.shields.io/badge/build-CMake-orange.svg)
 
-一个基于 C++ 的证券从业资格考试题目批量生成系统，使用 LLM (Large Language Model) 自动生成学习卡片，支持人工审核和发布流程。
+一个完整的**证券从业资格考试题库系统**，包含 AI 自动生成、后端 API 服务和前端答题界面。
+
+## 🏗️ 系统架构
+
+```
+┌─────────────────┐     ┌─────────────────┐     ┌─────────────────┐
+│   AI 生成模块    │────▶│   后端 API 服务  │────▶│   前端答题界面   │
+│   (C++ / LLM)   │     │   (FastAPI)      │     │   (Vue 3)       │
+└─────────────────┘     └─────────────────┘     └─────────────────┘
+         │                        │
+         ▼                        ▼
+    cards.json              questions.db
+   (卡片数据)               (SQLite 题库)
+```
 
 ---
 
 ## ✨ 特性
 
+### AI 生成模块 (C++)
 - **批量生成**：10 个固定知识点，每个生成 5 对配对卡片 = 50 张金融术语卡片
 - **AI 驱动**：使用 DeepSeek LLM API 智能生成专业内容
 - **严格 JSON**：`response_format: json_object` + 自愈解析，处理不稳定的 API 响应
@@ -17,13 +33,24 @@
 - **断点续跑**：cards.json 既是结果也是 checkpoint，崩溃后自动跳过已完成的
 - **审核流程**：支持 `pending / approved / rejected / needs_revision` 四种状态
 - **发布过滤**：只将审核通过 (approved) 的卡片发布到生产环境
-- **SQLite 存储**：题目持久化到本地数据库，支持统计分析
-- **环境变量配置**：API Key 通过环境变量注入，安全且灵活
+
+### 后端 API 服务 (FastAPI)
+- **RESTful API**：完整的题库查询、随机抽题、在线判分接口
+- **CORS 支持**：允许前端跨域访问
+- **类型安全**：使用 Pydantic 进行数据验证
+- **数据库集成**：直接操作 SQLite 题库
+
+### 前端答题界面 (Vue 3)
+- **交互式答题**：在线刷题，即时反馈
+- **章节筛选**：按知识点分类练习
+- **随机抽题**：模拟考试模式
+- **现代 UI**：基于 Vue 3 + Vite 构建
 
 ---
 
 ## 🚀 技术栈
 
+### AI 生成模块
 | 组件 | 技术 | 用途 |
 |------|------|------|
 | 语言 | C++17 | 核心逻辑 |
@@ -33,15 +60,31 @@
 | 构建 | CMake | 编译管理 |
 | AI API | DeepSeek | 内容生成 |
 
+### 后端 API 服务
+| 组件 | 技术 | 用途 |
+|------|------|------|
+| 语言 | Python 3.12 | API 服务 |
+| 框架 | FastAPI | Web 框架 |
+| 数据验证 | Pydantic v2 | 类型检查 |
+| 数据库 | SQLite3 | 题库存储 |
+| ASGI 服务器 | Uvicorn | HTTP 服务 |
+
+### 前端界面
+| 组件 | 技术 | 用途 |
+|------|------|------|
+| 框架 | Vue 3.5 | UI 组件 |
+| 构建 | Vite 8 | 开发服务器 |
+| 语言 | TypeScript | 类型安全 |
+| HTTP 客户端 | Axios | API 请求 |
+
 ---
 
 ## 📁 项目结构
 
 ```
 card-batch-demo/
-├── interface/                    # 主代码目录
+├── interface/                    # AI 生成模块 (C++)
 │   ├── CMakeLists.txt            # CMake 构建配置
-│   ├── README.md                 # 详细文档
 │   ├── test.cpp                  # 主程序入口 & CLI
 │   ├── provider.h / provider.cpp       # AI API 提供商配置
 │   ├── knowledge_points.h / .cpp       # 知识点定义
@@ -51,11 +94,28 @@ card-batch-demo/
 │   ├── review.h / review.cpp           # 审核流程
 │   ├── publish.h / publish.cpp         # 发布流程
 │   ├── db.h / db.cpp                   # SQLite 数据库操作
+│   ├── view_db.sh               # 数据库查看脚本
 │   └── build/                     # 构建输出目录 (gitignore)
 │       ├── cards.json            # 生成的卡片数据
 │       ├── published.json        # 已发布的卡片
 │       ├── questions.db          # SQLite 数据库
 │       └── chat_demo             # 可执行文件
+│
+├── web/                          # 后端 API 服务 (FastAPI)
+│   ├── main.py                   # FastAPI 应用入口
+│   ├── db.py                     # 数据库操作
+│   ├── requirements.txt          # Python 依赖
+│   └── venv/                     # Python 虚拟环境 (gitignore)
+│
+├── frontend/                     # 前端答题界面 (Vue 3)
+│   ├── src/
+│   │   ├── main.ts               # 应用入口
+│   │   └── App.vue               # 主组件
+│   ├── index.html                # HTML 模板
+│   ├── package.json              # npm 依赖
+│   ├── vite.config.ts            # Vite 配置
+│   └── node_modules/             # npm 包 (gitignore)
+│
 ├── .gitignore
 └── README.md                      # 本文件
 ```
@@ -105,9 +165,11 @@ cmake ..
 make -j$(nproc)
 ```
 
-### 5. 运行
+### 5. 运行 AI 生成模块
 
 ```bash
+cd interface/build
+
 # 生成所有卡片
 ./chat_demo generate
 
@@ -123,6 +185,49 @@ make -j$(nproc)
 # 查看统计信息
 ./chat_demo stats
 ```
+
+### 6. 启动后端 API 服务
+
+```bash
+cd web
+
+# 创建虚拟环境 (首次运行)
+python3 -m venv venv
+source venv/bin/activate
+
+# 安装依赖 (首次运行)
+pip install -r requirements.txt
+
+# 启动服务
+python3 -m uvicorn main:app --host 0.0.0.0 --port 8001 --reload
+```
+
+访问 API 文档: http://localhost:8001/docs
+
+**API 端点:**
+| 方法 | 路径 | 功能 |
+|------|------|------|
+| GET | `/chapters` | 获取所有章节及题目数 |
+| GET | `/questions` | 查询题目列表 (支持分页) |
+| GET | `/random` | 随机抽一题 |
+| POST | `/check` | 提交答案判分 |
+
+### 7. 启动前端界面
+
+```bash
+cd frontend
+
+# 安装依赖 (首次运行)
+npm install
+
+# 开发模式
+npm run dev
+
+# 构建生产版本
+npm run build
+```
+
+访问前端: http://localhost:5173
 
 ---
 
@@ -287,6 +392,29 @@ export CARD_BATCH_DEBUG=1
 ---
 
 ## 📝 版本历史
+
+### v3.0.0 (2026-07-30) - 全栈应用版本
+
+**新增模块：**
+- ✅ **后端 API 服务** (FastAPI)
+  - 完整的 RESTful API 接口
+  - SQLite 数据库查询
+  - 随机抽题功能
+  - 在线判分功能
+- ✅ **前端答题界面** (Vue 3)
+  - 交互式答题体验
+  - 章节分类练习
+  - 现代化 UI 设计
+
+**新增文件：**
+- `web/` - FastAPI 后端服务
+- `frontend/` - Vue 3 前端应用
+- `interface/view_db.sh` - 数据库查看脚本
+
+**改进：**
+- 🔗 完整的前后端集成
+- 📚 50 道证券从业真题
+- 🎯 支持在线练习和模拟考试
 
 ### v2.0.0 (2026-07-30) - 生产就绪版本
 

@@ -46,3 +46,32 @@ $RECYCLE.BIN/
 # Generated data
 cards.json
 published.json
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+eggs/
+*.egg
+
+# Python Virtual Environment
+venv/
+.env
+env/
+
+# Node.js
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.vite/
+
+# Frontend build
+frontend/dist/
+frontend/.vite/
+
+# Symlinks (database)
+web/questions.db
