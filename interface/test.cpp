@@ -5,15 +5,7 @@
 #include "checkpoint.h"
 #include "review.h"
 #include "publish.h"
-
-// === 整合所有模块 ===
-// provider:     LLM API 调用
-// knowledge_points: 知识点数据
-// batch_meta:   批次元信息
-// retry:        指数退避重试
-// checkpoint:   断点续跑
-// review:       审核状态管理
-// publish:      发布过滤输出
+#include "db.h"
 
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
@@ -28,13 +20,15 @@
 namespace card_batch {
 
 // ============================================================
-// 数据结构
+// 数据结构 - 单选版
 // ============================================================
 struct Pair {
     int id;
-    std::string term;
-    std::string definition;
-    Review review;                       // 默认 pending
+    std::string stem;
+    std::vector<std::string> options;
+    std::string answer;
+    std::string explanation;
+    Review review;
 };
 
 struct CardGroup {
@@ -92,19 +86,23 @@ std::string cleanJson(const std::string& raw) {
 std::string buildPrompt(const KnowledgePoint& kp) {
     return std::string(
         "你是一个证券从业资格考试的出题老师。\n"
-        "请围绕下面这个知识点，生成 5 对配对卡片（用于连连看式配对游戏）。\n"
+        "请围绕下面这个知识点，生成 5 道**单项选择题**。\n"
         "要求：\n"
-        "1. 每对卡片由 term（术语）和 definition（定义）组成\n"
-        "2. 术语和定义必须严格对应，不能有歧义\n"
-        "3. 5 对术语之间不能重复\n"
-        "4. 严格按下面这个 JSON 对象输出，禁止 markdown 代码块，禁止任何解释文字：\n"
-        "{\"pairs\":["
-            "{\"id\":1,\"term\":\"...\",\"definition\":\"...\"},"
-            "{\"id\":2,\"term\":\"...\",\"definition\":\"...\"},"
-            "{\"id\":3,\"term\":\"...\",\"definition\":\"...\"},"
-            "{\"id\":4,\"term\":\"...\",\"definition\":\"...\"},"
-            "{\"id\":5,\"term\":\"...\",\"definition\":\"...\"}"
-        "]}\n"
+        "1. 每道题 1 个正确答案，3 个错误选项（4 选 1）\n"
+        "2. 题目要具体可判断，不能模棱两可\n"
+        "3. 错误选项要有迷惑性（不能一眼看出）\n"
+        "4. 解析简洁准确，不超过 100 字\n"
+        "5. 严格按下面这个 JSON 数组输出，禁止 markdown 代码块，禁止任何解释文字：\n"
+        "["
+            "{\"id\":1,\"stem\":\"下列关于 XXX 的是？\","
+              "\"options\":[\"A. 选项1\",\"B. 选项2\",\"C. 选项3\",\"D. 选项4\"],"
+              "\"answer\":\"A\","
+              "\"explanation\":\"XXX 是因为...\"},"
+            "{\"id\":2,\"stem\":\"...\",\"options\":[...],\"answer\":\"B\",\"explanation\":\"...\"},"
+            "{\"id\":3,\"stem\":\"...\",\"options\":[...],\"answer\":\"C\",\"explanation\":\"...\"},"
+            "{\"id\":4,\"stem\":\"...\",\"options\":[...],\"answer\":\"D\",\"explanation\":\"...\"},"
+            "{\"id\":5,\"stem\":\"...\",\"options\":[...],\"answer\":\"A\",\"explanation\":\"...\"}"
+        "]\n"
         "\n"
         "知识点：") + kp.topic + "\n" +
         "背景：" + kp.description;
@@ -128,12 +126,17 @@ bool generateGroup(const ChatConfig& cfg,
         group.group_id = kp.id;
         group.topic    = kp.topic;
         group.pairs.clear();
-        for (const auto& p : j["pairs"]) {
+        for (const auto& p : j) {
             Pair pair;
-            pair.id         = p.value("id", 0);
-            pair.term       = p.value("term", "");
-            pair.definition = p.value("definition", "");
-            // pair.review 默认 pending
+            pair.id          = p.value("id", 0);
+            pair.stem        = p.value("stem", "");
+            pair.answer      = p.value("answer", "");
+            pair.explanation = p.value("explanation", "");
+            if (p.contains("options") && p["options"].is_array()) {
+                for (const auto& opt : p["options"]) {
+                    pair.options.push_back(opt.get<std::string>());
+                }
+            }
             group.pairs.push_back(pair);
         }
         return true;
@@ -148,6 +151,26 @@ std::string tryGenerateGroup(const ChatConfig& cfg,
                               const KnowledgePoint& kp,
                               CardGroup& group) {
     return generateGroup(cfg, kp, group) ? "ok" : "";
+}
+
+// 把 CardGroup 转成数据库 Question 列表
+std::vector<Question> groupToQuestions(const CardGroup& group,
+                                       const std::string& batch_id) {
+    std::vector<Question> qs;
+    for (const auto& p : group.pairs) {
+        Question q;
+        q.type            = "single";
+        q.chapter         = group.topic;
+        q.knowledge_point = std::to_string(group.group_id);
+        q.stem            = p.stem;
+        q.options         = p.options;
+        q.answer          = p.answer;
+        q.explanation     = p.explanation;
+        q.batch_id        = batch_id;
+        // difficulty 留默认 1，source 留空
+        qs.push_back(q);
+    }
+    return qs;
 }
 
 }  // namespace card_batch
@@ -166,6 +189,7 @@ struct Args {
     std::string notes;
     std::string list_status;
     std::string output_path = "published.json";
+    std::string db_path     = "questions.db";
 };
 
 Args parseArgs(int argc, char** argv) {
@@ -181,11 +205,12 @@ Args parseArgs(int argc, char** argv) {
         else if (s == "-n"  && i + 1 < argc)    a.notes     = argv[++i];
         else if (s == "--list" && i + 1 < argc) a.list_status = argv[++i];
         else if (s == "--output" && i + 1 < argc) a.output_path = argv[++i];
+        else if (s == "--db" && i + 1 < argc)    a.db_path     = argv[++i];
     }
     return a;
 }
 
-}  // namespace  ←←← 关键！匿名 namespace 必须在 main 之前关掉
+}  // namespace
 
 // ============================================================
 // 主入口
@@ -193,7 +218,7 @@ Args parseArgs(int argc, char** argv) {
 int main(int argc, char** argv) {
     Args args = parseArgs(argc, argv);
 
-    // ===== publish 子命令 =====
+    // ===== publish =====
     if (args.cmd == "publish") {
         auto r = card_batch::publish("cards.json", args.output_path);
         if (r.total_cards == 0) {
@@ -201,23 +226,23 @@ int main(int argc, char** argv) {
             return 1;
         }
         std::cout << "✓ 发布完成\n";
-        std::cout << "  源卡数:   " << r.total_cards << "\n";
-        std::cout << "  已发布:   " << r.published   << " 张 (approved)\n";
-        std::cout << "  跳过:     " << r.skipped     << " 张 (pending/rejected/needs_revision)\n";
+        std::cout << "  源题数:   " << r.total_cards << "\n";
+        std::cout << "  已发布:   " << r.published   << " 道 (approved)\n";
+        std::cout << "  跳过:     " << r.skipped     << " 道\n";
         std::cout << "  输出到:   " << r.output_path << "\n";
         return 0;
     }
 
-    // ===== review 子命令 =====
+    // ===== review =====
     if (args.cmd == "review") {
         if (!args.list_status.empty()) {
             auto items = card_batch::listByStatus("cards.json", args.list_status);
             std::cout << "状态 [" << args.list_status << "] 共 "
-                      << items.size() << " 张：\n";
+                      << items.size() << " 道：\n";
             for (const auto& it : items) {
                 std::cout << "  [G" << it["group_id"].get<int>()
                           << "-P" << it["pair_id"].get<int>() << "] "
-                          << it["term"].get<std::string>()
+                          << it["stem"].get<std::string>()
                           << " | " << it["reviewer"].get<std::string>()
                           << ": " << it["notes"].get<std::string>() << "\n";
             }
@@ -229,7 +254,6 @@ int main(int argc, char** argv) {
             std::cerr << "  ./chat_demo review -g <group> -p <pair> "
                       << "-s <status> [-r reviewer] [-n notes]\n";
             std::cerr << "  ./chat_demo review --list <status>\n";
-            std::cerr << "  status 可选: pending / approved / rejected / needs_revision\n";
             return 1;
         }
 
@@ -245,7 +269,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    // ===== 正常生成流程 =====
+    // ===== 正常生成 + 入库 =====
     curl_global_init(CURL_GLOBAL_DEFAULT);
 
     card_batch::ChatConfig cfg{
@@ -263,10 +287,14 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    // === 初始化数据库 ===
+    if (!card_batch::initDatabase(args.db_path)) {
+        std::cerr << "[警告] 数据库初始化失败，跳过入库\n";
+    }
+
     auto meta = card_batch::makeMeta(cfg.model, cfg.base_url);
     std::cout << "Batch ID: " << meta.batch_id << "\n\n";
 
-    // === 加载已有 checkpoint ===
     auto state = card_batch::loadCheckpoint("cards.json");
 
     if (std::getenv("FRESH")) {
@@ -312,27 +340,42 @@ int main(int argc, char** argv) {
 
         nlohmann::json pairs_json = nlohmann::json::array();
         for (const auto& p : group.pairs) {
-            std::cout << "  [" << p.id << "] " << p.term
-                      << "  ⇄  " << p.definition << "\n";
+            std::cout << "  [" << p.id << "] " << p.stem << "\n";
+            for (const auto& opt : p.options) {
+                std::cout << "      " << opt << "\n";
+            }
+            std::cout << "    答案: " << p.answer << "\n";
+            std::cout << "    解析: " << p.explanation << "\n\n";
+
             pairs_json.push_back({
                 {"id", p.id},
-                {"term", p.term},
-                {"definition", p.definition},
+                {"stem", p.stem},
+                {"options", p.options},
+                {"answer", p.answer},
+                {"explanation", p.explanation},
                 {"review", card_batch::reviewToJson(p.review)}
             });
         }
-        std::cout << "\n";
 
         groups.push_back({
             {"group_id", kp.id},
-            {"topic",    kp.topic},
-            {"pairs",    pairs_json}
+            {"topic", kp.topic},
+            {"pairs", pairs_json}
         });
 
+        // === checkpoint 写 JSON ===
         if (!card_batch::saveCheckpoint("cards.json", meta, groups, newly_failed)) {
             std::cerr << "  [警告] checkpoint 保存失败\n";
         } else {
-            std::cout << "  [checkpoint] 已保存 (" << groups.size() << " 组)\n\n";
+            std::cout << "  [checkpoint] 已保存 (" << groups.size() << " 组)\n";
+        }
+
+        // === 入库 ===
+        auto db_qs = card_batch::groupToQuestions(group, meta.batch_id);
+        if (!card_batch::insertQuestionGroup(args.db_path, kp.topic, db_qs)) {
+            std::cerr << "  [警告] 入库失败\n";
+        } else {
+            std::cout << "  [db] 已入库 " << db_qs.size() << " 题\n\n";
         }
     }
 
@@ -349,8 +392,19 @@ int main(int argc, char** argv) {
     std::cout << "Batch ID      : " << meta.batch_id << "\n";
     std::cout << "Model         : " << meta.model    << "\n";
     std::cout << "生成组数       : " << groups.size()  << " / 10\n";
-    std::cout << "生成卡片       : " << total_pairs   << " 张\n";
+    std::cout << "生成题目       : " << total_pairs   << " 道\n";
     std::cout << "失败知识点     : " << newly_failed  << " 个\n";
+
+    // === 数据库统计 ===
+    auto stats = card_batch::statsByChapter(args.db_path);
+    if (!stats.empty()) {
+        std::cout << "\n--- 数据库统计 (" << args.db_path << ") ---\n";
+        std::cout << "  总题数: " << stats.value("_total", 0) << "\n";
+        for (auto it = stats.begin(); it != stats.end(); ++it) {
+            if (it.key() == "_total") continue;
+            std::cout << "  " << it.key() << ": " << it.value() << "\n";
+        }
+    }
 
     curl_global_cleanup();
     return (groups.size() == 10 && newly_failed == 0) ? 0 : 1;
