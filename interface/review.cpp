@@ -84,7 +84,7 @@ bool updateReview(const std::string& path,
 
             Review r = new_review;
             if (r.reviewed_at.empty()) {
-                r.reviewed_at = nowIso8601();   // 自动填时间
+                r.reviewed_at = nowIso8601();
             }
             p["review"] = reviewToJson(r);
             found = true;
@@ -99,7 +99,6 @@ bool updateReview(const std::string& path,
         return false;
     }
 
-    // 原子写
     const std::string tmp = path + ".tmp";
     {
         std::ofstream out(tmp);
@@ -141,8 +140,7 @@ nlohmann::json listByStatus(const std::string& path,
                 {"group_id", gid},
                 {"pair_id", p.value("id", -1)},
                 {"topic", topic},
-                {"term", p.value("term", "")},
-                {"definition", p.value("definition", "")},
+                {"stem", p.value("stem", "")},                 // ← 改：term → stem
                 {"reviewer", p.value("review", nlohmann::json::object())
                               .value("reviewer", "")},
                 {"notes", p.value("review", nlohmann::json::object())

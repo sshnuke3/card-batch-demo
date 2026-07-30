@@ -1,9 +1,13 @@
 #include "publish.h"
 #include "review.h"
 
+#include <chrono>
+#include <ctime>
 #include <cstdio>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
+#include <sstream>
 
 namespace card_batch {
 
@@ -30,30 +34,28 @@ PublishResult publish(const std::string& input_path,
     PublishResult result;
     result.output_path = output_path;
 
-    // 1) 读源
     nlohmann::json j;
     {
         std::ifstream in(input_path);
         if (!in) {
             std::cerr << "  [publish] 无法打开 " << input_path << "\n";
-            return result;
+            return result;          // ← 改：false → result
         }
         try {
             in >> j;
         } catch (const std::exception& e) {
             std::cerr << "  [publish] 解析 " << input_path
                       << " 失败: " << e.what() << "\n";
-            return result;
+            return result;          // ← 改：false → result
         }
     }
 
     if (!j.contains("groups") || !j["groups"].is_array()) {
         std::cerr << "  [publish] " << input_path
                   << " 没有 groups 数组\n";
-        return result;
+        return result;              // ← 改：false → result
     }
 
-    // 2) 过滤
     nlohmann::json published_groups = nlohmann::json::array();
     int total = 0, pub = 0, skip = 0;
 
@@ -71,17 +73,17 @@ PublishResult publish(const std::string& input_path,
                     skip++;
                     continue;
                 }
-                // 不带 review 块（游戏不需要）
                 approved_pairs.push_back({
                     {"id", p.value("id", -1)},
-                    {"term", p.value("term", "")},
-                    {"definition", p.value("definition", "")}
+                    {"stem", p.value("stem", "")},
+                    {"options", p.value("options", nlohmann::json::array())},
+                    {"answer", p.value("answer", "")},
+                    {"explanation", p.value("explanation", "")}
                 });
                 pub++;
             }
         }
 
-        // 即使这一组全被拒，也保留 group 框架（topic 在）
         published_groups.push_back({
             {"group_id", gid},
             {"topic", topic},
@@ -89,7 +91,6 @@ PublishResult publish(const std::string& input_path,
         });
     }
 
-    // 3) 构造输出
     nlohmann::json output = {
         {"meta", {
             {"source_batch_id", j.value("meta", nlohmann::json::object())
@@ -104,19 +105,18 @@ PublishResult publish(const std::string& input_path,
         {"groups", published_groups}
     };
 
-    // 4) 原子写
     const std::string tmp = output_path + ".tmp";
     {
         std::ofstream out(tmp);
         if (!out) {
             std::cerr << "  [publish] 写失败\n";
-            return result;
+            return result;          // ← 改：false → result
         }
         out << output.dump(2);
     }
     if (std::rename(tmp.c_str(), output_path.c_str()) != 0) {
         std::cerr << "  [publish] rename 失败\n";
-        return result;
+        return result;              // ← 改：false → result
     }
 
     result.total_cards = total;
