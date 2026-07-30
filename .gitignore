@@ -1,5 +1,48 @@
+# Build directories
+build/
+cmake-build-*/
 
-.env
-interface/build/
+# Compiled objects
+*.o
+*.obj
+*.so
+*.dylib
+*.dll
+*.a
+*.lib
+
+# Executables
+chat_demo
+*.out
+
+# IDE
 .vscode/
 .idea/
+*.swp
+*.swo
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# OS
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Temporary files
+*.tmp
+*.bak
+*.log
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+
+# Generated data
+cards.json
+published.json
