@@ -57,8 +57,18 @@
 
 ```bash
 sudo apt update -y build- -y build-essential cmake libcurl4-openssl-dev nlohmann-json3-dev lib-dev
-
+// 安装环境变量
 cd ~/card-batch-demo
 echo 'DEEPSEEK_API_KEY=sk-你的真key' > .env
 chmod 600 .env
+
+// 构建项目
+cd interface
+rm -rf build && mkdir build && cd build
+cmake ..
+make
+
+// 跑测试
+./chat_demo
+
 
