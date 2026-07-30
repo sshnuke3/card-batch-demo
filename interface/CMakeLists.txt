@@ -5,6 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 
 find_package(CURL REQUIRED)
 find_package(nlohmann_json REQUIRED)
+find_package(SQLite3 REQUIRED)
 
 add_executable(chat_demo
     test.cpp
@@ -15,9 +16,11 @@ add_executable(chat_demo
     retry.cpp
     checkpoint.cpp
     publish.cpp 
+    db.cpp
 )
 
 target_link_libraries(chat_demo PRIVATE
     CURL::libcurl
     nlohmann_json::nlohmann_json
+    SQLite::SQLite3
 )
