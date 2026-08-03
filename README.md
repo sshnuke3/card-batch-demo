@@ -36,9 +36,11 @@
 
 ### 后端 API 服务 (FastAPI)
 - **RESTful API**：完整的题库查询、随机抽题、在线判分接口
+- **AI 扩题功能**：支持动态生成新题目（POST /expand）
 - **CORS 支持**：允许前端跨域访问
 - **类型安全**：使用 Pydantic 进行数据验证
 - **数据库集成**：直接操作 SQLite 题库
+- **子进程调用**：通过 subprocess 调用 C++ 核心模块
 
 ### 前端答题界面 (Vue 3)
 - **交互式答题**：在线刷题，即时反馈
@@ -94,6 +96,7 @@ card-batch-demo/
 │   ├── review.h / review.cpp           # 审核流程
 │   ├── publish.h / publish.cpp         # 发布流程
 │   ├── db.h / db.cpp                   # SQLite 数据库操作
+│   ├── expander.h / expander.cpp       # AI 扩题模块
 │   ├── view_db.sh               # 数据库查看脚本
 │   └── build/                     # 构建输出目录 (gitignore)
 │       ├── cards.json            # 生成的卡片数据
@@ -211,6 +214,7 @@ python3 -m uvicorn main:app --host 0.0.0.0 --port 8001 --reload
 | GET | `/questions` | 查询题目列表 (支持分页) |
 | GET | `/random` | 随机抽一题 |
 | POST | `/check` | 提交答案判分 |
+| POST | `/expand` | AI 扩题 (30-60秒) |
 
 ### 7. 启动前端界面
 
@@ -392,6 +396,35 @@ export CARD_BATCH_DEBUG=1
 ---
 
 ## 📝 版本历史
+
+### v3.1.0 (2026-08-03) - AI 扩题功能
+
+**新功能：**
+- ✅ **AI 扩题模块** (`expander.h` / `expander.cpp`)
+  - 支持动态生成新题目
+  - 自动去重和质量检查
+  - 难度级别选择 (easy/medium/hard/mixed)
+- ✅ **POST /expand API**
+  - 通过后端调用 C++ 扩题功能
+  - 返回详细的扩题统计 (生成数、重复数、质量差数)
+  - 支持超时保护 (5分钟)
+- ✅ **前端重构**
+  - 新增样式文件 `styles.css`
+  - 优化组件结构
+  - 支持跨域 API 调用
+
+**改进：**
+- 🔧 题目数量增加到 55 道
+- 🔧 数据库字段扩展 (支持更多题目属性)
+- 🔧 前端支持公网访问配置
+
+**使用示例：**
+```bash
+# 通过 API 扩题
+curl -X POST http://localhost:8001/expand \
+  -H "Content-Type: application/json" \
+  -d '{"chapter": "股票种类与标识", "count": 10, "difficulty": "medium"}'
+```
 
 ### v3.0.0 (2026-07-30) - 全栈应用版本
 
