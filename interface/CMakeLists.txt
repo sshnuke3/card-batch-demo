@@ -17,6 +17,7 @@ add_executable(chat_demo
     checkpoint.cpp
     publish.cpp 
     db.cpp
+    expander.cpp
 )
 
 target_link_libraries(chat_demo PRIVATE

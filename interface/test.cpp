@@ -1,3 +1,10 @@
+// interface/test.cpp
+// 证券题库主入口
+// - 生成单选题目（interface/ 内 8 个模块）
+// - 审核（review 子命令）
+// - 发布（publish 子命令）
+// - AI 扩题（expand 子命令）
+
 #include "provider.h"
 #include "knowledge_points.h"
 #include "batch_meta.h"
@@ -6,6 +13,7 @@
 #include "review.h"
 #include "publish.h"
 #include "db.h"
+#include "expander.h"
 
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
@@ -41,6 +49,7 @@ struct CardGroup {
 // 工具函数
 // ============================================================
 
+// 从原始响应里抠出 content 字段，绕开外层 JSON 潜在 bug
 bool parseOuterWithRepair(const std::string& resp, std::string& content) {
     const std::string marker = "\"content\":\"";
     auto pos = resp.find(marker);
@@ -167,7 +176,6 @@ std::vector<Question> groupToQuestions(const CardGroup& group,
         q.answer          = p.answer;
         q.explanation     = p.explanation;
         q.batch_id        = batch_id;
-        // difficulty 留默认 1，source 留空
         qs.push_back(q);
     }
     return qs;
@@ -190,6 +198,10 @@ struct Args {
     std::string list_status;
     std::string output_path = "published.json";
     std::string db_path     = "questions.db";
+    // expand 专用
+    int expand_kp        = 0;
+    int expand_count     = 10;
+    std::string difficulty = "mixed";
 };
 
 Args parseArgs(int argc, char** argv) {
@@ -198,6 +210,7 @@ Args parseArgs(int argc, char** argv) {
         std::string s = argv[i];
         if      (s == "review")                a.cmd = "review";
         else if (s == "publish")               a.cmd = "publish";
+        else if (s == "expand")                a.cmd = "expand";
         else if (s == "-g"  && i + 1 < argc)    a.group_id  = std::atoi(argv[++i]);
         else if (s == "-p"  && i + 1 < argc)    a.pair_id   = std::atoi(argv[++i]);
         else if (s == "-s"  && i + 1 < argc)    a.status    = argv[++i];
@@ -206,8 +219,25 @@ Args parseArgs(int argc, char** argv) {
         else if (s == "--list" && i + 1 < argc) a.list_status = argv[++i];
         else if (s == "--output" && i + 1 < argc) a.output_path = argv[++i];
         else if (s == "--db" && i + 1 < argc)    a.db_path     = argv[++i];
+        else if (s == "--kp" && i + 1 < argc)    a.expand_kp  = std::atoi(argv[++i]);
+        else if (s == "--count" && i + 1 < argc) a.expand_count = std::atoi(argv[++i]);
+        else if (s == "--difficulty" && i + 1 < argc) a.difficulty = argv[++i];
     }
     return a;
+}
+
+// 共享的 cfg 构造（review/publish/expand/generate 都要用）
+card_batch::ChatConfig makeChatConfig() {
+    card_batch::ChatConfig cfg{
+        .api_key   = "",
+        .base_url  = "https://api.deepseek.com/v1",
+        .model     = "deepseek-chat",
+        .json_mode = true
+    };
+    if (const char* k = std::getenv("DEEPSEEK_API_KEY")) {
+        cfg.api_key = k;
+    }
+    return cfg;
 }
 
 }  // namespace
@@ -217,6 +247,34 @@ Args parseArgs(int argc, char** argv) {
 // ============================================================
 int main(int argc, char** argv) {
     Args args = parseArgs(argc, argv);
+
+    // ===== expand 子命令 =====
+    if (args.cmd == "expand") {
+        if (args.expand_kp <= 0) {
+            std::cerr << "用法: ./chat_demo expand --kp <id> [--count N] [--difficulty easy|medium|hard|mixed]\n";
+            return 1;
+        }
+
+        auto cfg = makeChatConfig();
+        if (cfg.api_key.empty()) {
+            std::cerr << "错误：未设置环境变量 DEEPSEEK_API_KEY\n";
+            return 1;
+        }
+
+        card_batch::ExpansionRequest req;
+        req.kp_id     = args.expand_kp;
+        req.count     = args.expand_count;
+        req.difficulty = args.difficulty.empty() ? "mixed" : args.difficulty;
+
+        auto r = card_batch::expandQuestions(args.db_path, cfg, req);
+
+        std::cout << "\n=== 扩题完成 ===\n";
+        std::cout << "  请求:    " << r.requested  << " 道\n";
+        std::cout << "  入库:    " << r.generated  << " 道\n";
+        std::cout << "  重复跳过: " << r.duplicates << " 道\n";
+        std::cout << "  质量差:  " << r.low_quality << " 道\n";
+        return 0;
+    }
 
     // ===== publish =====
     if (args.cmd == "publish") {
@@ -272,22 +330,14 @@ int main(int argc, char** argv) {
     // ===== 正常生成 + 入库 =====
     curl_global_init(CURL_GLOBAL_DEFAULT);
 
-    card_batch::ChatConfig cfg{
-        .api_key   = "",
-        .base_url  = "https://api.deepseek.com/v1",
-        .model     = "deepseek-chat",
-        .json_mode = true
-    };
-
-    if (const char* k = std::getenv("DEEPSEEK_API_KEY")) {
-        cfg.api_key = k;
-    } else {
+    auto cfg = makeChatConfig();
+    if (cfg.api_key.empty()) {
         std::cerr << "错误：未设置环境变量 DEEPSEEK_API_KEY\n";
         std::cerr << "      先执行：export DEEPSEEK_API_KEY=\"sk-你的key\"\n";
         return 1;
     }
 
-    // === 初始化数据库 ===
+    // 初始化数据库
     if (!card_batch::initDatabase(args.db_path)) {
         std::cerr << "[警告] 数据库初始化失败，跳过入库\n";
     }
@@ -363,14 +413,14 @@ int main(int argc, char** argv) {
             {"pairs", pairs_json}
         });
 
-        // === checkpoint 写 JSON ===
+        // 写 cards.json
         if (!card_batch::saveCheckpoint("cards.json", meta, groups, newly_failed)) {
             std::cerr << "  [警告] checkpoint 保存失败\n";
         } else {
             std::cout << "  [checkpoint] 已保存 (" << groups.size() << " 组)\n";
         }
 
-        // === 入库 ===
+        // 同步入库
         auto db_qs = card_batch::groupToQuestions(group, meta.batch_id);
         if (!card_batch::insertQuestionGroup(args.db_path, kp.topic, db_qs)) {
             std::cerr << "  [警告] 入库失败\n";
@@ -395,7 +445,7 @@ int main(int argc, char** argv) {
     std::cout << "生成题目       : " << total_pairs   << " 道\n";
     std::cout << "失败知识点     : " << newly_failed  << " 个\n";
 
-    // === 数据库统计 ===
+    // 数据库统计
     auto stats = card_batch::statsByChapter(args.db_path);
     if (!stats.empty()) {
         std::cout << "\n--- 数据库统计 (" << args.db_path << ") ---\n";

@@ -1,3 +1,6 @@
+// interface/db.h
+// SQLite 操作
+
 #pragma once
 #include <nlohmann/json.hpp>
 #include <string>
@@ -7,6 +10,7 @@ namespace card_batch {
 
 // 一道题（数据库里的一行）
 struct Question {
+    int id = 0;
     std::string type = "single";             // single / multi / true_false
     std::string chapter;                      // 章节名
     std::string knowledge_point;              // 知识点
@@ -30,5 +34,9 @@ bool insertQuestionGroup(const std::string& db_path,
 
 // 统计：总题数 + 按章节
 nlohmann::json statsByChapter(const std::string& db_path);
+
+// 查某个章节的所有题（expander 用）
+std::vector<Question> getQuestionsByChapter(const std::string& db_path,
+                                            const std::string& chapter);
 
 }  // namespace card_batch

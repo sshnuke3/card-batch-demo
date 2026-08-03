@@ -1,3 +1,6 @@
+// interface/db.cpp
+// SQLite 操作实现
+
 #include "db.h"
 
 #include <sqlite3.h>
@@ -192,6 +195,76 @@ nlohmann::json statsByChapter(const std::string& db_path) {
         result["_total"] = total;
     } catch (const std::exception& e) {
         std::cerr << "  [db] stats: " << e.what() << "\n";
+    }
+
+    return result;
+}
+
+std::vector<Question> getQuestionsByChapter(const std::string& db_path,
+                                            const std::string& chapter) {
+    std::vector<Question> result;
+
+    try {
+        SqliteDb db(db_path);
+
+        const char* sql = R"(
+            SELECT id, type, chapter, knowledge_point, difficulty,
+                   stem, options_json, answer, explanation, source, batch_id
+            FROM questions
+            WHERE chapter = ?
+            ORDER BY id
+        )";
+
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db.get(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
+            std::cerr << "  [db] getQuestionsByChapter prepare: "
+                      << sqlite3_errmsg(db.get()) << "\n";
+            return result;
+        }
+
+        sqlite3_bind_text(stmt, 1, chapter.c_str(), -1, SQLITE_TRANSIENT);
+
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            Question q;
+            q.id              = sqlite3_column_int(stmt, 0);
+            q.type            = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+            q.chapter         = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+            q.knowledge_point = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+            q.difficulty      = sqlite3_column_int(stmt, 4);
+            q.stem            = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
+
+            // options_json: 解析为 vector
+            const char* opts = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
+            if (opts) {
+                try {
+                    auto j = nlohmann::json::parse(opts);
+                    if (j.is_array()) {
+                        for (const auto& o : j) {
+                            q.options.push_back(o.get<std::string>());
+                        }
+                    }
+                } catch (...) {
+                    // 解析失败就空着
+                }
+            }
+
+            const char* ans = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
+            if (ans) q.answer = ans;
+
+            const char* exp = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
+            if (exp) q.explanation = exp;
+
+            const char* src = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
+            if (src) q.source = src;
+
+            const char* bid = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 10));
+            if (bid) q.batch_id = bid;
+
+            result.push_back(q);
+        }
+        sqlite3_finalize(stmt);
+    } catch (const std::exception& e) {
+        std::cerr << "  [db] getQuestionsByChapter: " << e.what() << "\n";
     }
 
     return result;
