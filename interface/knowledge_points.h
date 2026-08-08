@@ -10,7 +10,6 @@ struct KnowledgePoint {
     std::string description;
 };
 
-extern const std::vector<KnowledgePoint> kFixedPoints;
 std::vector<KnowledgePoint> loadFromFile(const std::string& path);
 const std::vector<KnowledgePoint>& all();
 const KnowledgePoint* findById(int id);

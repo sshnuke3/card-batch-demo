@@ -1,12 +1,18 @@
 #include "knowledge_points.h"
 
 #include <fstream>
+#include <iostream>
 #include <stdexcept>
+#include <string>
 #include <nlohmann/json.hpp>
 
 namespace card_batch {
 
-const std::vector<KnowledgePoint> kFixedPoints = {
+namespace {
+
+// 硬编码 fallback,只在 JSON 文件不存在时使用
+// 设计意图: knowledge_points.json 才是 source of truth,这里只是兜底
+const std::vector<KnowledgePoint> kFallbackPoints = {
     {1,  "股票种类与标识",
          "普通股与优先股的区别、A股/B股/H股/N股的概念、ST 与 *ST 股票的标识与含义"},
     {2,  "沪深北三大交易所",
@@ -29,6 +35,23 @@ const std::vector<KnowledgePoint> kFixedPoints = {
          "投资者适当性管理、内幕信息与内幕交易、操纵市场、从业人员禁止行为"},
 };
 
+// 默认 JSON 路径
+std::string defaultPath() {
+    // 优先读环境变量
+    if (const char* p = std::getenv("KNOWLEDGE_POINTS_PATH")) {
+        return p;
+    }
+    // 默认在 binary 同目录找
+    return "knowledge_points.json";
+}
+
+// 当前生效的知识点列表(初始化时根据 JSON 文件决定)
+std::vector<KnowledgePoint> gPoints;
+bool gInitialized = false;
+
+}  // namespace
+
+// 公开 API: 从 JSON 文件加载
 std::vector<KnowledgePoint> loadFromFile(const std::string& path) {
     std::ifstream in(path);
     if (!in) {
@@ -37,9 +60,10 @@ std::vector<KnowledgePoint> loadFromFile(const std::string& path) {
     nlohmann::json j;
     in >> j;
 
+    auto arr = j.contains("knowledge_points") ? j["knowledge_points"] : j;
     std::vector<KnowledgePoint> out;
-    out.reserve(j.size());
-    for (const auto& item : j) {
+    out.reserve(arr.size());
+    for (const auto& item : arr) {
         out.push_back(KnowledgePoint{
             item.value("id", 0),
             item.value("topic", ""),
@@ -50,11 +74,29 @@ std::vector<KnowledgePoint> loadFromFile(const std::string& path) {
 }
 
 const std::vector<KnowledgePoint>& all() {
-    return kFixedPoints;
+    if (!gInitialized) {
+        gInitialized = true;
+        auto path = defaultPath();
+        std::ifstream test(path);
+        if (test.good()) {
+            try {
+                gPoints = loadFromFile(path);
+                std::cerr << "  [kp] 从 " << path << " 加载 " << gPoints.size() << " 个知识点\n";
+            } catch (const std::exception& e) {
+                std::cerr << "  [kp] " << path << " 加载失败(" << e.what()
+                          << "),用硬编码 fallback\n";
+                gPoints = kFallbackPoints;
+            }
+        } else {
+            std::cerr << "  [kp] " << path << " 不存在,用硬编码 fallback\n";
+            gPoints = kFallbackPoints;
+        }
+    }
+    return gPoints;
 }
 
 const KnowledgePoint* findById(int id) {
-    for (const auto& kp : kFixedPoints) {
+    for (const auto& kp : all()) {
         if (kp.id == id) return &kp;
     }
     return nullptr;

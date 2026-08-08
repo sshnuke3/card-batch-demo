@@ -40,27 +40,34 @@ CHAT_DEMO_PATH = BACKEND_DIR / "interface" / "build" / "chat_demo"
 DB_PATH = str(BACKEND_DIR / "interface" / "build" / "questions.db")
 
 # ============================================================
-# chapter → kp_id 映射（mirrors interface/knowledge_points.cpp）
+# chapter → kp_id 映射（单一来源: ../interface/knowledge_points.json）
 # ============================================================
-# 改 C++ knowledge_points.cpp 时，这里也要同步改
-# 长期方案：让 C++ 暴露 /knowledge-points 接口拉取，先 Demo 硬编码
-KNOWLEDGE_POINTS = [
-    (1,  "股票种类与标识"),
-    (2,  "沪深北三大交易所"),
-    (3,  "股票交易规则"),
-    (4,  "债券基础"),
-    (5,  "基金类型"),
-    (6,  "金融衍生品"),
-    (7,  "技术分析指标"),
-    (8,  "基本面分析指标"),
-    (9,  "证券公司业务"),
-    (10, "证券从业法规"),
-]
+# 改知识点时只改 knowledge_points.json 一处,C++ 和 Python 都从这里读
+import json as _json
+from pathlib import Path as _Path
+
+_KP_FILE = _Path(__file__).parent.parent / "interface" / "knowledge_points.json"
+
+
+def _load_knowledge_points():
+    """从 JSON 加载知识点列表。"""
+    if not _KP_FILE.exists():
+        raise RuntimeError(
+            f"找不到 {_KP_FILE},请确认仓库完整 clone,或设置 KNOWLEDGE_POINTS_PATH 环境变量"
+        )
+    with open(_KP_FILE, encoding="utf-8") as f:
+        data = _json.load(f)
+    arr = data.get("knowledge_points", data)
+    return [(item["id"], item["topic"]) for item in arr]
+
+
+# 加载一次,模块级缓存
+_KNOWLEDGE_POINTS = _load_knowledge_points()
 
 
 def chapter_to_kp_id(chapter: str) -> int:
     """把用户能看懂的 chapter 名翻译成 C++ 内部用的 kp_id。"""
-    for kp_id, name in KNOWLEDGE_POINTS:
+    for kp_id, name in _KNOWLEDGE_POINTS:
         if name == chapter:
             return kp_id
     raise ValueError(f"未知的章节: {chapter}")
