@@ -11,6 +11,7 @@ struct ExpansionRequest {
     int count = 10;                     // 想生成几道
     std::string difficulty = "mixed";   // easy / medium / hard / mixed
     std::string angle = "auto";         // 角度（auto = AI 自己挑）
+    bool json_output = false;           // 输出 JSON 模式（取代 stdout 文本解析）
 };
 
 struct ExpansionResult {

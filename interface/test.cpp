@@ -202,6 +202,7 @@ struct Args {
     int expand_kp        = 0;
     int expand_count     = 10;
     std::string difficulty = "mixed";
+    bool expand_json     = false;
 };
 
 Args parseArgs(int argc, char** argv) {
@@ -222,6 +223,7 @@ Args parseArgs(int argc, char** argv) {
         else if (s == "--kp" && i + 1 < argc)    a.expand_kp  = std::atoi(argv[++i]);
         else if (s == "--count" && i + 1 < argc) a.expand_count = std::atoi(argv[++i]);
         else if (s == "--difficulty" && i + 1 < argc) a.difficulty = argv[++i];
+        else if (s == "--json")                    a.expand_json = true;
     }
     return a;
 }
@@ -265,6 +267,7 @@ int main(int argc, char** argv) {
         req.kp_id     = args.expand_kp;
         req.count     = args.expand_count;
         req.difficulty = args.difficulty.empty() ? "mixed" : args.difficulty;
+        req.json_output = args.expand_json;
 
         auto r = card_batch::expandQuestions(args.db_path, cfg, req);
 

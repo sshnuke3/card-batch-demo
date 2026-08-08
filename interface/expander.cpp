@@ -267,6 +267,24 @@ ExpansionResult expandQuestions(
     }
 
     result.generated = to_insert.size();
+
+    // JSON 输出模式：在 stdout 末尾打一行结构化结果
+    // 约定前缀 ###JSON###，方便 Python 端 grep 抠出来
+    if (req.json_output) {
+        nlohmann::json out;
+        out["status"] = "ok";
+        out["chapter"] = kp->topic;
+        out["kp_id"] = req.kp_id;
+        out["requested"] = result.requested;
+        out["generated"] = result.generated;
+        out["duplicates"] = result.duplicates;
+        out["low_quality"] = result.low_quality;
+        out["existing_count"] = existing_qs.size();
+        out["real_exam_samples"] = real_exam_qs.size();
+        out["strategy_chars"] = strategy.size();
+        std::cout << "###JSON###" << out.dump() << "\n";
+    }
+
     return result;
 }
 

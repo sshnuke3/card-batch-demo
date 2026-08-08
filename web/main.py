@@ -7,6 +7,7 @@
 import os
 import pathlib
 import subprocess
+import json as _json
 
 from typing import Optional
 
@@ -195,6 +196,7 @@ def expand(req: ExpandRequest):
         "--count", str(req.count),
         "--difficulty", req.difficulty,
         "--db", DB_PATH,
+        "--json",          # ← 走结构化输出（取代老的 stdout 文本解析）
     ]
     try:
         result = subprocess.run(
@@ -214,25 +216,39 @@ def expand(req: ExpandRequest):
         err = result.stderr[-500:] if result.stderr else "未知错误"
         raise HTTPException(500, f"扩题失败（exit={result.returncode}）: {err}")
 
-    # 4. 解析 C++ 输出
-    generated = duplicates = low_quality = 0
-    for line in result.stdout.split("\n"):
-        line = line.strip()
-        if line.startswith(("入库:", "入库：")):
-            try: generated = int(line.split(":", 1)[1].strip().split()[0])
-            except (ValueError, IndexError): pass
-        elif line.startswith(("重复跳过", "重复跳过：")):
-            try: duplicates = int(line.split(":", 1)[1].strip().split()[0])
-            except (ValueError, IndexError): pass
-        elif line.startswith(("质量差", "质量差：")):
-            try: low_quality = int(line.split(":", 1)[1].strip().split()[0])
-            except (ValueError, IndexError): pass
+    # 4. 解析 C++ 输出（首选 JSON，降级到文本）
+    def _parse_expand_output(stdout: str) -> dict:
+        """从 C++ stdout 抠结构化结果。优先 JSON，降级到原文本解析。"""
+        # 优先：###JSON### 标记行
+        for line in stdout.split("\n"):
+            line = line.strip()
+            if line.startswith("###JSON###"):
+                try:
+                    return _json.loads(line[len("###JSON###"):])
+                except _json.JSONDecodeError:
+                    continue
+        # 降级：老格式（万一 --json 被拿掉或者 C++ 退回）
+        generated = duplicates = low_quality = 0
+        for line in stdout.split("\n"):
+            line = line.strip()
+            if line.startswith(("入库:", "入库：")):
+                try: generated = int(line.split(":", 1)[1].strip().split()[0])
+                except (ValueError, IndexError): pass
+            elif line.startswith(("重复跳过", "重复跳过：")):
+                try: duplicates = int(line.split(":", 1)[1].strip().split()[0])
+                except (ValueError, IndexError): pass
+            elif line.startswith(("质量差", "质量差：")):
+                try: low_quality = int(line.split(":", 1)[1].strip().split()[0])
+                except (ValueError, IndexError): pass
+        return {"generated": generated, "duplicates": duplicates, "low_quality": low_quality}
+
+    parsed = _parse_expand_output(result.stdout)
 
     return ExpandResult(
         chapter=req.chapter,
         requested=req.count,
-        generated=generated,
-        duplicates=duplicates,
-        low_quality=low_quality,
-        message=f"已为「{req.chapter}」入库 {generated} 题，跳过 {duplicates} 重复",
+        generated=parsed.get("generated", 0),
+        duplicates=parsed.get("duplicates", 0),
+        low_quality=parsed.get("low_quality", 0),
+        message=f"已为「{req.chapter}」入库 {parsed.get('generated', 0)} 题，跳过 {parsed.get('duplicates', 0)} 重复",
     )
