@@ -333,7 +333,7 @@ int main(int argc, char** argv) {
     auto cfg = makeChatConfig();
     if (cfg.api_key.empty()) {
         std::cerr << "错误：未设置环境变量 DEEPSEEK_API_KEY\n";
-        std::cerr << "      先执行：export DEEPSEEK_API_KEY=\"sk-你的key\"\n";
+        std::cerr << "      详见 README 配置 .env 或环境变量\n";
         return 1;
     }
 
