@@ -1,9 +1,11 @@
 """读 questions.db 的所有操作都放这里。"""
+import os
 import sqlite3
 import json
 from pathlib import Path
 
-DB_PATH = Path(__file__).parent / "questions.db"
+# DB_PATH 可通过 QUESTIONS_DB 环境变量覆盖,默认同目录下的 questions.db
+DB_PATH = Path(os.environ.get("QUESTIONS_DB", str(Path(__file__).parent / "questions.db")))
 
 
 def get_connection():

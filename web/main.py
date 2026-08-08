@@ -10,7 +10,7 @@ import subprocess
 
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Depends, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -25,12 +25,54 @@ app = FastAPI(
     version="0.3.0",
 )
 
+# CORS: 默认仅本地开发需要,生产环境必须设置 ALLOWED_ORIGINS
+# 例: ALLOWED_ORIGINS="https://your-domain.com,https://www.your-domain.com"
+ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.environ.get(
+        "ALLOWED_ORIGINS",
+        "http://localhost:5173,http://localhost:8001,http://127.0.0.1:5173",
+    ).split(",")
+    if o.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_methods=["GET", "POST"],  # 实际只用到这两个
+    allow_headers=["Content-Type", "Authorization"],
+    allow_credentials=False,
 )
+
+
+# ============================================================
+# Auth: 简单的 API token 校验
+# ============================================================
+# 设置 API_AUTH_TOKEN 后,所有 /expand /check 必须带正确的 token
+# 例: API_AUTH_TOKEN=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
+# 客户端调用: curl -H "Authorization: Bearer <token>" ...
+API_AUTH_TOKEN = os.environ.get("API_AUTH_TOKEN", "")
+
+
+def require_auth(req: Request):
+    """FastAPI dependency: 校验 Authorization header。
+
+    开发模式(API_AUTH_TOKEN 未设):直接放行。
+    生产模式:必须带 `Authorization: Bearer <token>`,token 必须匹配。
+    """
+    if not API_AUTH_TOKEN:
+        return  # 开发模式
+    auth = req.headers.get("Authorization", "")
+    if not auth.startswith("Bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="缺少 Authorization header",
+        )
+    token = auth[7:]
+    if token != API_AUTH_TOKEN:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token 无效",
+        )
 
 # ============================================================
 # 路径常量
@@ -152,7 +194,7 @@ def random_question(chapter: Optional[str] = None):
     return q
 
 
-@app.post("/check", response_model=AnswerResult)
+@app.post("/check", response_model=AnswerResult, dependencies=[Depends(require_auth)])
 def check(req: AnswerCheck):
     """用户提交答案，返回对错 + 解析。"""
     result = db.check_answer(req.question_id, req.user_answer)
@@ -161,7 +203,7 @@ def check(req: AnswerCheck):
     return result
 
 
-@app.post("/expand", response_model=ExpandResult)
+@app.post("/expand", response_model=ExpandResult, dependencies=[Depends(require_auth)])
 def expand(req: ExpandRequest):
     """AI 扩题（**很慢，约 30-60 秒**）。
 
