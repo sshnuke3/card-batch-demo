@@ -270,4 +270,74 @@ std::vector<Question> getQuestionsByChapter(const std::string& db_path,
     return result;
 }
 
+std::vector<Question> getRealExamQuestions(const std::string& db_path,
+                                            const std::string& chapter,
+                                            int limit) {
+    std::vector<Question> result;
+
+    try {
+        SqliteDb db(db_path);
+
+        const char* sql = R"(
+            SELECT id, type, chapter, knowledge_point, difficulty,
+                   stem, options_json, answer, explanation, source, batch_id
+            FROM questions
+            WHERE chapter = ? AND source LIKE 'real_exam%'
+            ORDER BY RANDOM()
+            LIMIT ?
+        )";
+
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db.get(), sql, -1, &stmt, nullptr) != SQLITE_OK) {
+            std::cerr << "  [db] getRealExamQuestions prepare: "
+                      << sqlite3_errmsg(db.get()) << "\n";
+            return result;
+        }
+
+        sqlite3_bind_text(stmt, 1, chapter.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int(stmt, 2, limit);
+
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            Question q;
+            q.id              = sqlite3_column_int(stmt, 0);
+            q.type            = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+            q.chapter         = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+            q.knowledge_point = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+            q.difficulty      = sqlite3_column_int(stmt, 4);
+            q.stem            = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
+
+            const char* opts = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
+            if (opts) {
+                try {
+                    auto j = nlohmann::json::parse(opts);
+                    if (j.is_array()) {
+                        for (const auto& o : j) {
+                            q.options.push_back(o.get<std::string>());
+                        }
+                    }
+                } catch (...) {}
+            }
+
+            const char* ans = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
+            if (ans) q.answer = ans;
+
+            const char* exp = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
+            if (exp) q.explanation = exp;
+
+            const char* src = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
+            if (src) q.source = src;
+
+            const char* bid = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 10));
+            if (bid) q.batch_id = bid;
+
+            result.push_back(q);
+        }
+        sqlite3_finalize(stmt);
+    } catch (const std::exception& e) {
+        std::cerr << "  [db] getRealExamQuestions: " << e.what() << "\n";
+    }
+
+    return result;
+}
+
 }  // namespace card_batch

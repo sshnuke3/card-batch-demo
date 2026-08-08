@@ -33,6 +33,8 @@
 - **断点续跑**：cards.json 既是结果也是 checkpoint，崩溃后自动跳过已完成的
 - **审核流程**：支持 `pending / approved / rejected / needs_revision` 四种状态
 - **发布过滤**：只将审核通过 (approved) 的卡片发布到生产环境
+- **真题导入**：支持从 PDF 解析真题并入库（`tools/parse_real_exam.py`）
+- **Few-shot 扩题**：AI 扩题时自动抽取同章节真题作为示例，生成更贴近真实考试的题目
 
 ### 后端 API 服务 (FastAPI)
 - **RESTful API**：完整的题库查询、随机抽题、在线判分接口
@@ -103,6 +105,9 @@ card-batch-demo/
 │       ├── published.json        # 已发布的卡片
 │       ├── questions.db          # SQLite 数据库
 │       └── chat_demo             # 可执行文件
+│
+├── tools/                         # 真题导入工具
+│   └── parse_real_exam.py         # PDF 真题解析脚本
 │
 ├── web/                          # 后端 API 服务 (FastAPI)
 │   ├── main.py                   # FastAPI 应用入口
@@ -396,6 +401,44 @@ export CARD_BATCH_DEBUG=1
 ---
 
 ## 📝 版本历史
+
+### v3.2.0 (2026-08-08) - 真题导入 & Few-shot 扩题
+
+**新功能：**
+- ✅ **真题 PDF 解析工具** (`tools/parse_real_exam.py`)
+  - 使用 pdfplumber 从中证协真题 PDF 提取文字
+  - 自动识别题号、选项、答案、解析
+  - 支持多种排版格式（`A. xxx` / `A．xxx` / `(A) xxx`）
+  - 支持多种答案标记（`【答案】：C` / `【233网校答案】A`）
+  - 按关键词自动分类到 10 个章节
+  - 已成功导入 336 道真题（法律法规 78 + 金融基础 86 + 证券分析师 40 + 投资顾问 132）
+
+**改进：**
+- 🔧 **AI 扩题引入 Few-shot 机制**
+  - 新增 `getRealExamQuestions()` 数据库查询函数，随机抽取同章节真题
+  - AI 生成 prompt 中加入 3 道真题作为 few-shot 示例
+  - 明确要求 AI 模仿真题风格、难度和出题角度
+  - 生成题目质量显著提升：题干更具体、选项更简洁、解析更准确
+- 🔧 数据库题目总数从 235 题增加到 571 题（真题 336 + AI 生成 235）
+
+**文件变更：**
+- 新增：`tools/parse_real_exam.py` - 真题 PDF 解析脚本
+- 修改：`interface/db.h` / `interface/db.cpp` - 添加 `getRealExamQuestions` 函数
+- 修改：`interface/expander.cpp` - prompt 中加入真题 few-shot 示例
+- 修改：`.gitignore` - 排除 PDF 版权文件
+
+**使用示例：**
+```bash
+# 1. 导入真题 PDF
+cd tools
+pip install pdfplumber
+python3 parse_real_exam.py "2024H1-法律法规.pdf" --year 2024 --session 2024H1
+
+# 2. AI 扩题（自动参考真题风格）
+curl -X POST http://localhost:8001/expand \
+  -H "Content-Type: application/json" \
+  -d '{"chapter": "证券公司业务", "count": 5, "difficulty": "medium"}'
+```
 
 ### v3.1.0 (2026-08-03) - AI 扩题功能
 

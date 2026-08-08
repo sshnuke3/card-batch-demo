@@ -39,4 +39,9 @@ nlohmann::json statsByChapter(const std::string& db_path);
 std::vector<Question> getQuestionsByChapter(const std::string& db_path,
                                             const std::string& chapter);
 
+// 查某章节的真题（expander few-shot 用，随机抽取）
+std::vector<Question> getRealExamQuestions(const std::string& db_path,
+                                            const std::string& chapter,
+                                            int limit = 3);
+
 }  // namespace card_batch

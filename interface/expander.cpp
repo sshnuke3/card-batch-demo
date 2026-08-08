@@ -120,6 +120,25 @@ ExpansionResult expandQuestions(
     }
     std::cout << "  [expand] 现有: " << existing_qs.size() << " 道\n";
 
+    // 2.5 读真题作为 few-shot 示例
+    auto real_exam_qs = getRealExamQuestions(db_path, kp->topic, 3);
+    std::cout << "  [expand] 真题样本: " << real_exam_qs.size() << " 道\n";
+
+    std::ostringstream few_shot;
+    if (!real_exam_qs.empty()) {
+        few_shot << "\n以下是真实考试题目，请参考它们的风格、难度和出题角度：\n\n";
+        for (size_t i = 0; i < real_exam_qs.size(); ++i) {
+            const auto& rq = real_exam_qs[i];
+            few_shot << "【真题示例 " << (i + 1) << "】\n";
+            few_shot << "题干: " << rq.stem << "\n";
+            for (const auto& opt : rq.options) {
+                few_shot << "  " << opt << "\n";
+            }
+            few_shot << "答案: " << rq.answer << "\n";
+            few_shot << "解析: " << rq.explanation << "\n\n";
+        }
+    }
+
     // 3. 让 AI 自己生成出题 prompt
     //    ★ 关键：策略是自由文本，json_mode 设为 false
     //      （json_object 模式要求 prompt 里有 "json" 字样）
@@ -131,14 +150,15 @@ ExpansionResult expandQuestions(
         "知识点: " + kp->topic + "\n"
         "背景: " + kp->description + "\n"
         "\n"
+        + (real_exam_qs.empty() ? std::string("") : few_shot.str()) +
         "现有题目（不要重复这些角度）:\n" + exist_list.str() + "\n"
         "难度倾向: " + req.difficulty + "\n"
         "\n"
         "请输出一段'出题 prompt'，要求:\n"
         "1. 列出 3-5 个现有题目没覆盖的角度（如：法条细节/实际案例/数字对比/概念辨析/常见误区）\n"
         "2. 对每个角度给出具体出题建议\n"
-        "3. 直接输出 prompt 内容（不要解释、不要前缀）\n"
-        "4. 控制在 200 字以内\n";
+        + (real_exam_qs.empty() ? std::string("") : "3. 新题风格要贴近上面真题示例的出题方式\n") +
+        "直接输出 prompt 内容（不要解释、不要前缀），控制在 200 字以内\n";
 
     std::string strategy = chat(cfg_text, meta_prompt);
     if (strategy.empty()) {
@@ -150,13 +170,15 @@ ExpansionResult expandQuestions(
     // 4. 用策略生成题目（这个用 json_mode = true）
     std::string gen_prompt =
         strategy + "\n\n"
+        + (real_exam_qs.empty() ? std::string("") : few_shot.str()) +
         "现在请按上述策略生成 " + std::to_string(req.count) + " 道**单项选择题**。\n"
         "严格要求：\n"
         "1. 题干必须用具体场景（'某投资者...'、'某券商...'、'根据规定...'）\n"
         "2. 4 个选项要有迷惑性\n"
         "3. 解析简洁准确\n"
         "4. **不要与现有题目角度重复**\n"
-        "5. 严格按 JSON 数组输出，禁止 markdown：\n"
+        + (real_exam_qs.empty() ? std::string("") : "5. **模仿真题示例的风格和难度**\n") +
+        "严格按 JSON 数组输出，禁止 markdown：\n"
         "[{\"id\":1,\"stem\":\"...\",\"options\":[\"A. ...\",\"B. ...\",\"C. ...\",\"D. ...\"],"
         "\"answer\":\"A\",\"explanation\":\"...\"}, ...]";
 
